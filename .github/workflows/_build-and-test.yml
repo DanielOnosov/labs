@@ -1,0 +1,126 @@
+name: _build-and-test
+
+on:
+  workflow_call:
+    inputs:
+      path:           { type: string,  required: true }
+      image-name:     { type: string,  required: true }
+      python-version: { type: string,  required: false, default: "3.12" }
+      push:           { type: boolean, required: false, default: false }
+      run-qa:         { type: boolean, required: false, default: false }
+    outputs:
+      digest:
+        description: sha256 digest of the image that was built
+        value: ${{ jobs.build.outputs.digest }}
+      image:
+        description: full image reference, by digest (empty when not pushed)
+        value: ${{ jobs.build.outputs.image }}
+
+jobs:
+  test:
+    name: unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py${{ inputs.python-version }}-${{ hashFiles(format('{0}/requirements*.txt', inputs.path)) }}
+          restore-keys: |
+            pip-${{ runner.os }}-py${{ inputs.python-version }}-
+      - uses: ./.github/actions/python-deps
+        with:
+          path: ${{ inputs.path }}
+          python-version: ${{ inputs.python-version }}
+      - run: python -m pytest tests -v
+        working-directory: ${{ inputs.path }}
+
+  build:
+    name: build image
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      image:  ${{ steps.ref.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: name
+        run: echo "repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ inputs.image-name }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - if: inputs.push
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.path }}
+          push: ${{ inputs.push }}
+          tags: ${{ steps.name.outputs.repo }}:sha-${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=${{ inputs.image-name }}
+          cache-to:   type=gha,mode=max,scope=${{ inputs.image-name }}
+      - id: ref
+        if: inputs.push
+        run: echo "image=${{ steps.name.outputs.repo }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+  qa:
+    name: qa (${{ matrix.profile || 'default' }})
+    needs: build
+    if: inputs.run-qa && inputs.push
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ["", "partner"]
+    env:
+      QA_IMAGE: ${{ needs.build.outputs.image }}
+      QA_PROFILE: ${{ matrix.profile }}
+      QA_BASE_URL: http://localhost:8080
+      COMPOSE: docker compose -f ${{ inputs.path }}/qa/compose.qa.yaml ${{ matrix.profile && '--profile partner' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the digest
+        run: docker pull "$QA_IMAGE"
+      - name: stand the stack up
+        run: $COMPOSE up -d --wait
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pytest requests
+      - name: run the suite
+        run: python -m pytest ${{ inputs.path }}/qa -v --junitxml=qa-report-${{ matrix.profile || 'default' }}.xml
+      - name: logs on failure
+        if: failure()
+        run: $COMPOSE logs
+      - name: tear the stack down
+        if: always()
+        run: $COMPOSE down -v
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-report-${{ matrix.profile || 'default' }}
+          path: qa-report-*.xml
+
+  record-digest:
+    name: record published digest
+    needs: [build, qa]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "${{ needs.build.outputs.image }}" > published.txt && cat published.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: published
+          path: published.txt
