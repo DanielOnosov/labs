@@ -3,5 +3,4 @@ __pycache__
 tests
 qa
 partner
-*.md
 .env
