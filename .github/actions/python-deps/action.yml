@@ -1,5 +1,5 @@
 name: python-deps
-description: Set up Python and install a folder's requirements, with a pip cache keyed on them
+description: Set up Python and install a folder's requirements (the pip cache is restored by the calling job)
 inputs:
   python-version:
     description: Python version
@@ -13,13 +13,6 @@ runs:
     - uses: actions/setup-python@v5
       with:
         python-version: ${{ inputs.python-version }}
-
-    - uses: actions/cache@v4
-      with:
-        path: ~/.cache/pip
-        key: pip-${{ runner.os }}-py${{ inputs.python-version }}-${{ hashFiles(format('{0}/requirements*.txt', inputs.path)) }}
-        restore-keys: |
-          pip-${{ runner.os }}-py${{ inputs.python-version }}-
 
     - name: install
       shell: bash
