@@ -1,0 +1,7 @@
+.venv
+__pycache__
+tests
+qa
+partner
+*.md
+.env
