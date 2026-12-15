@@ -30,6 +30,7 @@ jobs:
     with:
       path: lab-04
       state_name: lab-04
+      destroy: true   # TEMPORARY: capture `terraform destroy` output for the PR, then remove
 
   config:
     name: "section · config"
