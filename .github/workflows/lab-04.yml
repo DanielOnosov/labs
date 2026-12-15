@@ -25,10 +25,11 @@ permissions:
 jobs:
   deploy:
     uses: kse-ci-cd-basics-course/catshop-grader/.github/workflows/lab-04-deploy.yml@v1
+    # Since 2026-12-08 the grader keeps state on the course server (backend "http"),
+    # authorised by this run's OIDC token: no HCP org, no stored token.
     with:
-      hcp_org: ${{ vars.TF_CLOUD_ORGANIZATION }}
-    secrets:
-      TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
+      path: lab-04
+      state_name: lab-04
 
   config:
     name: "section · config"

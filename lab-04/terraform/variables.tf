@@ -14,6 +14,11 @@ variable "bind_ip" {
   type        = string
 }
 
+variable "public_url" {
+  description = "Public URL the course proxy serves this stack at. CI sets TF_VAR_public_url."
+  type        = string
+}
+
 variable "web_replicas" {
   description = "How many web copies sit behind the proxy."
   type        = number
