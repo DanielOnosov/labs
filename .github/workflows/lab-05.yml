@@ -219,8 +219,34 @@ jobs:
           echo "::error::integration did not answer with $WANT"
           exit 1
 
-  prod:
+      - name: the hash Terraform planned is the hash /ready serves (bonus)
+        if: env.APPLY == 'true'
+        run: |
+          planned=$(terraform output -raw config_hash)
+          served=$(curl -fsS -m 10 "$BASE_URL/integration/ready" | jq -r .config)
+          echo "terraform: $planned   /ready: $served"
+          [ "$planned" = "$served" ] || echo "::warning::planned $planned but /ready serves $served"
+
+  # ── bonus: the suite in front of production ──────────────────────────────
+  qa:
     needs: [resolve, integration]
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/_qa.yml
+    with:
+      base_url: https://grizik.tech/${{ github.repository_owner }}/integration
+      expect_digest: ${{ needs.resolve.outputs.digest }}
+
+  # ── bonus: an environment that deploys nothing — a human sign-off ─────────
+  review:
+    needs: qa
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    environment: review
+    steps:
+      - run: echo "Signed off for prod after QA passed on integration. Nothing is deployed here."
+
+  prod:
+    needs: [resolve, integration, qa, review]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     environment:
@@ -277,3 +303,9 @@ jobs:
           done
           echo "::error::prod did not answer with $WANT"
           exit 1
+      - name: the hash Terraform planned is the hash /ready serves (bonus)
+        run: |
+          planned=$(terraform output -raw config_hash)
+          served=$(curl -fsS -m 10 "$BASE_URL/prod/ready" | jq -r .config)
+          echo "terraform: $planned   /ready: $served"
+          [ "$planned" = "$served" ] || echo "::warning::planned $planned but /ready serves $served"

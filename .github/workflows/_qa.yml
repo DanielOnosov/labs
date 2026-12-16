@@ -1,0 +1,40 @@
+# Reusable smoke suite: runs lab-05/qa against a URL that is already deployed.
+# Called by lab-05.yml after integration answered and before prod may start.
+name: _qa
+
+on:
+  workflow_call:
+    inputs:
+      base_url:
+        description: "The deployed environment to test, e.g. https://grizik.tech/<owner>/integration"
+        type: string
+        required: true
+      expect_digest:
+        description: "The digest the environment must be running (empty skips that test)"
+        type: string
+        required: false
+        default: ""
+      path:
+        description: "Where the tests are"
+        type: string
+        required: false
+        default: lab-05/qa
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: smoke tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest==8.3.4 requests==2.32.3
+      - name: pytest against ${{ inputs.base_url }}
+        env:
+          QA_BASE_URL: ${{ inputs.base_url }}
+          QA_EXPECT_DIGEST: ${{ inputs.expect_digest }}
+        run: python -m pytest -v ${{ inputs.path }}
