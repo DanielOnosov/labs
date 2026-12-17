@@ -17,6 +17,9 @@ variable "bind_ip" {
 variable "public_url" {
   description = "Public URL the course proxy serves this stack at. CI sets TF_VAR_public_url."
   type        = string
+  # Display value only, unlike docker_host: an empty default keeps a local
+  # plan working, and outputs.tf falls back to bind_ip:port.
+  default = ""
 }
 
 variable "web_replicas" {

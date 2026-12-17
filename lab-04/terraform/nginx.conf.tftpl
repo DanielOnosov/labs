@@ -1,6 +1,13 @@
+# Docker's embedded DNS. Re-resolve the web names every few seconds, so a copy
+# that Terraform recreates with a different address is picked up without
+# replacing the proxy. Trade-off: right after a copy stops, a request can still
+# go to its old address and time out (504) until the next lookup drops it.
+resolver 127.0.0.11 valid=5s ipv6=off;
+
 upstream web {
+    zone web 64k; # needed by `resolve`: the address list lives in shared memory
 %{ for name in backends ~}
-    server ${name}:80;
+    server ${name}:80 resolve;
 %{ endfor ~}
 }
 

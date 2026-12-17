@@ -47,10 +47,17 @@ resource "docker_container" "db" {
   name  = "db"
   image = docker_image.postgres.image_id
 
+  # The password goes in as a file, not an env var, so `docker inspect db`
+  # does not print it. (It is still in the Terraform state in plain text.)
   env = [
-    "POSTGRES_PASSWORD=${random_password.db.result}",
+    "POSTGRES_PASSWORD_FILE=/run/secrets/db_password",
     "POSTGRES_DB=catshop",
   ]
+
+  upload {
+    file    = "/run/secrets/db_password"
+    content = random_password.db.result
+  }
 
   networks_advanced {
     name = docker_network.net.id
