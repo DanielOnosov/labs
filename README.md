@@ -1,4 +1,109 @@
-# catshop-labs — your repository for the whole course
+# catshop — from a commit to two running environments
+
+A small Flask shop ("catshop"). It is built once into an image, deployed by **digest** to two
+environments on a shared course server, and observed by a pull-based metrics platform. It was built
+over six labs of the KSE CI/CD course. The original course handout is kept
+[below](#course-handout).
+
+```
+push to main
+   │
+   ▼
+build ──► resolve ──► edge ──► integration ──► prod
+(GHCR)    (one        (front   (auto)          (waits for a human:
+           sha256)     door)                    Environment protection rule)
+                                   │               │
+                                   ▼               ▼
+              https://grizik.tech/DanielOnosov/integration/   …/prod/
+                                   │
+                                   ▼
+   course VictoriaMetrics scrapes /<env>/metrics/<copy> every 30 s, over loopback
+```
+
+## What runs today
+
+Everything live comes from **`lab-05/`** and its workflow **`.github/workflows/lab-05.yml`**. Lab 6
+changed the application and the nginx templates in place and added no new stack.
+
+| piece | where | what it is |
+|---|---|---|
+| application | `lab-05/app/` | Flask, one process. `/health` `/ready` `/whoami` `/version` `/visits` `/cats` `/metrics` |
+| front door | `lab-05/edge/` | one nginx owning the space's single published port. Routes `/integration/*` and `/prod/*`. Serves `/<env>/metrics…` only to requests **without** `X-Forwarded-For` (the scraper) and refuses (403) anything that came through Caddy |
+| one environment | `lab-05/modules/stack/` | private network, Postgres + volume, `replicas` app copies (default 2), nginx proxy with one `/metrics/<n>` route **per copy** |
+| two environments | `lab-05/envs/integration/`, `lab-05/envs/prod/` | the same module twice. They differ only in what each GitHub Environment supplies |
+| the pipeline | `.github/workflows/lab-05.yml` | build → resolve digest → edge → integration → prod |
+| checks (grading) | `.github/workflows/lab-0*-check.yml`, `lab-0[1-4].yml`, `pr-complete.yml` | the course's graders; not part of the delivery path |
+| observability docs | `lab-06/QUERIES.md`, `lab-06/obs/` | PromQL I wrote with its answers; a local VictoriaMetrics + Grafana |
+
+## The pipeline, step by step
+
+1. **build** builds `lab-05/app` and pushes `ghcr.io/danielonosov/catshop:<git sha>`, with the sha
+   baked in as `GIT_SHA`.
+2. **resolve** turns that tag into a `sha256:` digest **once**. Every later job deploys
+   `image@digest`, so integration and prod run the same bytes. A manual run can pass an old digest
+   instead, and that is the rollback.
+3. **edge**, **integration**, **prod**: three Terraform roots and three remote, locked states
+   (`lab-05-edge`, `lab-05-integration`, `lab-05-prod`). Each job mints its own short-lived
+   credentials:
+   - `catshop-cert`: GitHub OIDC token → a one-hour client certificate for the space's Docker
+     engine (it also supplies the port and the engine address).
+   - `catshop-state`: OIDC → the address and lock of the HTTP state backend on the course server.
+4. After each apply, the job curls `/version` and `/ready` until the expected digest answers.
+5. **prod** runs only on `main`, and only after a reviewer approves the `prod` Environment.
+
+Pull requests build and **plan** edge and integration; they apply nothing.
+
+## Configuration and secrets
+
+| | integration | prod | where it lives |
+|---|---|---|---|
+| `DB_PASSWORD`, `APP_SECRET` | own value | own value | GitHub **Environment secrets** → `TF_VAR_*` |
+| `CAT_GREETING` | own value | own value | GitHub Environment variable |
+| `log_level`, `cats_per_page` | `debug`, 2 | `info`, 3 | `lab-05/envs/<env>/main.tf` |
+
+No credential is stored in the repository or in its history. Docker and state access come from
+tokens minted per run. Terraform state is never committed (see `lab-05/.gitignore`). `/ready`
+shows a hash of each environment's configuration, with secrets entering only as fingerprints, so
+anyone can see that the two environments differ without seeing the values.
+
+## Observability (lab 6)
+
+- `/metrics` (Prometheus text): `app_requests_total{route,method,status}`,
+  `app_errors_total{route}` (5xx only), `app_request_seconds` histogram `{route}`. Labels are
+  bounded: the matched route, or `unmatched`. Never the raw path, never the request id.
+- Logs: every stdout line is one JSON object with `level`, `message` and `request_id`. The id is
+  taken from `X-Request-ID`, or generated, and returned in the response.
+- The course platform **pulls**. It labels data with `student`/`env`/`copy` from its own roster,
+  so the app sends nothing and holds no credential for it.
+
+## Run it locally
+
+```bash
+# the app alone (Python 3.12, the same as the image)
+cd lab-05/app
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+PORT=8000 .venv/bin/python app.py          # then: curl localhost:8000/metrics
+
+# the metrics platform + Grafana, scraping that app
+cd ../../lab-06/obs && docker compose up   # http://localhost:3000  http://localhost:8428/vmui/
+```
+
+## Labs 1–6
+
+| lab | topic | where the work is |
+|---|---|---|
+| 1 | containers, the image, compose, WireMock | PR #1, branch `lab-01` (`lab-01/Dockerfile`, `compose.yaml`) |
+| 2 | test, build, publish to GHCR | PR #2, branch `lab-02` (`publish-lab-02.yml`, `lab-02/tests/`) |
+| 3 | a reusable pipeline, caching, QA | PR #3, branch `lab-03` (`_build-and-test.yml`, `.github/actions/python-deps`) |
+| 4 | infrastructure as code on the course server | PR #4, branch `lab-04` (`lab-04/terraform/`) |
+| 5 | one image, two environments | `main`: `lab-05/`, `lab-05.yml` (PRs #5, #6) |
+| 6 | metrics, logs, a scraper that cannot be lied to | `main`: `lab-05/app`, the two nginx templates, `lab-06/` (PR #8) |
+
+---
+
+# Course handout
+
+## catshop-labs — your repository for the whole course
 
 One repository. One folder per lab. Every lab lands here, so by December this repo *is* your
 portfolio: a commit history that shows an application going from a laptop to production.
