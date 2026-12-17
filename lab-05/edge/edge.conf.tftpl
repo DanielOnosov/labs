@@ -1,3 +1,9 @@
+# Keep the caller's X-Request-ID if it sent one; otherwise nginx's own.
+map $http_x_request_id $req_id {
+    default $http_x_request_id;
+    ""      $request_id;
+}
+
 server {
     listen 80;
     default_type text/plain;
@@ -10,6 +16,20 @@ server {
     }
 
 %{ for env in envs ~}
+    # Metrics: served to the scraper (direct loopback, no X-Forwarded-For),
+    # refused to anything that came through Caddy (which always sets it).
+    location ~ ^/${env}/metrics(/|$) {
+        if ($http_x_forwarded_for) {
+            return 403 "metrics are internal\n";
+        }
+        set $upstream ${env}-proxy;
+
+        rewrite ^/${env}/(.*)$ /$1 break;
+        proxy_pass http://$upstream:80;
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-ID $req_id;
+    }
+
     location /${env}/ {
         set $upstream ${env}-proxy;
 
@@ -17,7 +37,7 @@ server {
         proxy_pass http://$upstream:80;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Request-ID $request_id;
+        proxy_set_header X-Request-ID $req_id;
     }
 
 %{ endfor ~}
