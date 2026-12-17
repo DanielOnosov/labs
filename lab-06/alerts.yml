@@ -1,0 +1,48 @@
+# Lab 6 bonus: alerts on metrics the application really exposes.
+#
+# Evaluated by vmalert against a VictoriaMetrics (the local platform in
+# lab-06/obs). The course platform runs no alerting; this is for the laptop.
+#
+#   docker run --rm -p 8880:8880 -v "$PWD/lab-06/alerts.yml:/etc/alerts.yml:ro" \
+#     victoriametrics/vmalert:v1.157.0 -rule=/etc/alerts.yml \
+#     -datasource.url=http://host.docker.internal:8428 -notifier.blackhole \
+#     -evaluationInterval=10s
+groups:
+  - name: catshop
+    rules:
+      # PAGE: users are getting server errors, and it is not a blip.
+      # A ratio, not a count, so it means the same thing at 1 rps and at 100.
+      # 5xx only: app_errors_total does not move on 404, by construction.
+      - alert: CatshopHighErrorRatio
+        expr: |
+          sum by (env) (rate(app_errors_total[1m]))
+            /
+          sum by (env) (rate(app_requests_total[1m]))
+          > 0.05
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.env }}: {{ $value | humanizePercentage }} of requests are 5xx"
+          description: "More than 5% of requests answered 5xx for 2 minutes. Find the route with sum by (route) (rate(app_errors_total[5m])), then take a request_id from the logs."
+
+      # TICKET, not a page: the slow end is slow, but nothing is failing.
+      - alert: CatshopSlowP95
+        expr: |
+          histogram_quantile(0.95, sum by (le, env) (rate(app_request_seconds_bucket[5m]))) > 0.25
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.env }}: p95 latency {{ $value | humanizeDuration }} for 10 minutes"
+
+      # PAGE: a target answers but delivers nothing of ours. up == 1 would not
+      # catch this; scrape_samples_scraped would. 16 is the process/python
+      # baseline before any app_* series exists.
+      - alert: CatshopNoAppMetrics
+        expr: absent(app_requests_total) or sum(scrape_samples_scraped) < 1
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "no app metrics are arriving at all"
