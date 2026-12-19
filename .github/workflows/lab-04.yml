@@ -43,7 +43,12 @@ permissions:
 
 jobs:
   deploy:
-    uses: kse-ci-cd-basics-course/catshop-grader/.github/workflows/lab-04-deploy.yml@v1
+    # Pinned to the last working grader (v1 before 2026-12-15 09:45 UTC): the newer v1
+    # (d20b2b0) fails its "orphans" step on an engine with no networks of its own, i.e.
+    # right after `terraform destroy`. Unpin back to @v1 once that is fixed.
+    uses: kse-ci-cd-basics-course/catshop-grader/.github/workflows/lab-04-deploy.yml@1c883ff84bf6635213eb2b65f655cf9fafce9ec4
+    # Since 2026-12-08 the grader keeps state on the course server (backend "http"),
+    # authorised by this run's OIDC token: no HCP org, no stored token.
     with:
       # Where the Terraform is, and what the state is called. The state name is
       # yours to choose; it is the last segment of the address your state lives
